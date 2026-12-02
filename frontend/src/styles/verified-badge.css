@@ -7,13 +7,15 @@
   background: linear-gradient(135deg, #F4FAF6 0%, #EAF5ED 100%);
   border: 1.5px solid #C5E3D0;
   border-radius: 20px;
-  padding: 1.65rem 2rem;
+  padding: 1.75rem 2rem;
   box-shadow: 0 4px 16px rgba(16, 185, 129, 0.06), 0 1px 3px rgba(0, 0, 0, 0.03);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 1.75rem;
   overflow: hidden;
+  text-align: left;
   transition: all 0.25s ease;
 }
 
@@ -41,8 +43,9 @@
 .premium-badge-left {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
-  flex: 1;
+  gap: 1.35rem;
+  flex: 1 1 340px;
+  min-width: 280px;
   position: relative;
   z-index: 2;
 }
@@ -138,8 +141,10 @@
 .premium-badge-right-group {
   display: flex;
   align-items: center;
-  gap: 2rem;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 1.5rem;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   position: relative;
   z-index: 2;
 }
@@ -147,7 +152,7 @@
 .premium-badge-meta-col {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
+  gap: 1.35rem;
   flex-wrap: wrap;
 }
 

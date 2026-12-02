@@ -177,6 +177,17 @@ const ReadinessChecklistPage = () => {
   useEffect(() => {
     try {
       // 1. First check user profile from backend
+      if (user && user.is_readiness_verified === false) {
+        localStorage.removeItem(`pawconnect_readiness_verified_${userId}`);
+        localStorage.removeItem(`pawconnect_readiness_cert_${userId}`);
+        localStorage.removeItem('pawconnect_readiness_verified');
+        localStorage.removeItem('pawconnect_readiness_cert');
+        setCertData(null);
+        setHasPassed(false);
+        setIsCompleted(false);
+        return;
+      }
+
       if (user?.is_readiness_verified && user?.readiness_cert) {
         setCertData(user.readiness_cert);
         setHasPassed(true);
@@ -325,6 +336,17 @@ const ReadinessChecklistPage = () => {
     try {
       localStorage.removeItem('pawconnect_readiness_verified');
       localStorage.removeItem('pawconnect_readiness_cert');
+      localStorage.removeItem(`pawconnect_readiness_verified_${userId}`);
+      localStorage.removeItem(`pawconnect_readiness_cert_${userId}`);
+      if (user) {
+        authApi.updateMe({
+          is_readiness_verified: false,
+          readiness_cert: null,
+        }).catch(() => {});
+        if (updateUserProfile) {
+          updateUserProfile({ is_readiness_verified: false, readiness_cert: null });
+        }
+      }
     } catch (e) {
       console.error(e);
     }
@@ -449,7 +471,7 @@ const ReadinessChecklistPage = () => {
               </p>
 
               {/* Premium Badge Showcase */}
-              <div style={{ margin: '0 auto 2rem auto', maxWidth: 680 }}>
+              <div style={{ margin: '0 auto 2rem auto', width: '100%', textAlign: 'left' }}>
                 <VerifiedAdopterBadgeCard certData={certData} />
               </div>
 

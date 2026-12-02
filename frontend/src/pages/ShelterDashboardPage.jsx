@@ -42,14 +42,20 @@ const ShelterDashboardPage = () => {
   const [loading, setLoading] = useState(true);
   const [feedbackMessage, setFeedbackMessage] = useState(null);
 
-  // Active Tab from URL: overview, pets, applications, visits, notifications, profile
-  const validTabs = ['overview', 'pets', 'applications', 'visits', 'notifications', 'profile'];
+  // Active Tab from URL: overview, pets, rescue_feed, applications, visits, notifications, profile
+  const validTabs = ['overview', 'pets', 'rescue_feed', 'applications', 'visits', 'notifications', 'profile'];
   const tabFromUrl = searchParams.get('tab');
   const activeTab = validTabs.includes(tabFromUrl) ? tabFromUrl : 'overview';
 
   const handleTabChange = (newTab) => {
     setSearchParams({ tab: newTab });
   };
+
+  // Community Rescue Feed (Found Pets) state
+  const [foundReports, setFoundReports] = useState([]);
+  const [claimingReportId, setClaimingReportId] = useState(null);
+  const [rescueFilter, setRescueFilter] = useState('all');
+  const [rescueSearch, setRescueSearch] = useState('');
 
   // Meet & Greet scheduling modal state
   const [schedulingVisitData, setSchedulingVisitData] = useState(null);
@@ -229,13 +235,14 @@ const ShelterDashboardPage = () => {
   const loadShelterData = async () => {
     setLoading(true);
     try {
-      const [dashRes, petsRes, appsRes, visitsRes, profileRes, notifRes] = await Promise.all([
+      const [dashRes, petsRes, appsRes, visitsRes, profileRes, notifRes, foundRes] = await Promise.all([
         shelterApi.getDashboard().catch(() => ({ stats: null })),
         shelterApi.getMyPets().catch(() => ({ pets: [] })),
         adoptionsApi.getShelterApplications().catch(() => ({ applications: [] })),
         adoptionsApi.getShelterVisits().catch(() => ({ visits: [] })),
         shelterApi.getProfile().catch(() => null),
         commonApi.getNotifications().catch(() => ({ notifications: [] })),
+        shelterApi.getFoundReports().catch(() => ({ reports: [] })),
       ]);
 
       setStats(dashRes?.stats || null);
@@ -247,6 +254,7 @@ const ShelterDashboardPage = () => {
       setApplications(appsRes?.applications || []);
       setVisits(visitsRes?.visits || []);
       setNotificationsList(notifRes?.notifications || []);
+      setFoundReports(foundRes?.reports || []);
 
       if (profileRes) {
         setProfile(profileRes);
@@ -266,6 +274,44 @@ const ShelterDashboardPage = () => {
       setPets([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchFoundReports = async () => {
+    try {
+      const res = await shelterApi.getFoundReports();
+      setFoundReports(res?.reports || []);
+    } catch (err) {
+      console.error('Failed to refresh found reports:', err);
+    }
+  };
+
+  const handleClaimFoundPet = async (report) => {
+    if (claimingReportId) return;
+    const petTitle = report.pet_name || `${report.species || 'Found Pet'}`;
+    const confirmed = window.confirm(`Claim "${petTitle}" and add it directly to your shelter listings? This will immediately remove it from the community rescue feed for all other shelters.`);
+    if (!confirmed) return;
+
+    try {
+      setClaimingReportId(report.id);
+      const res = await shelterApi.claimFoundReport(report.id);
+      showToast(res.detail || `Successfully claimed ${petTitle}! Added to your active pet listings.`, 'success');
+      // Immediately remove from rescue feed
+      setFoundReports(prev => prev.filter(r => r.id !== report.id));
+      // Reload shelter pets and stats so it shows in Pet Management immediately
+      const [updatedPets, updatedStats] = await Promise.all([
+        shelterApi.getMyPets().catch(() => null),
+        shelterApi.getDashboard().catch(() => null),
+      ]);
+      if (updatedPets?.pets) setPets(updatedPets.pets);
+      if (updatedStats?.stats) setStats(updatedStats.stats);
+    } catch (err) {
+      console.error('Failed to claim found pet:', err);
+      const errMsg = err.response?.data?.detail || 'Failed to claim pet. It may have already been claimed by another shelter.';
+      showToast(errMsg, 'error');
+      fetchFoundReports();
+    } finally {
+      setClaimingReportId(null);
     }
   };
 
@@ -425,14 +471,54 @@ const ShelterDashboardPage = () => {
   // -------------------------------------------------------------
   // Notifications List (Screen 8)
   // -------------------------------------------------------------
-  // Dynamic notifications reflecting actual real activities for this shelter
+  // Dynamic notifications reflecting actual real activities for this shelter,
+  // including found/stray pets waiting for rescue intake.
   const displayNotifications = useMemo(() => {
-    const rawList = (notificationsList || []).filter(
-      (n) => !n.title?.includes('Agreement') && !n.title?.includes('Contract') && !n.message?.includes('Agreement') && !n.message?.includes('Contract')
-    );
-    if (rawList.length > 0) {
-      return rawList;
+    // 1. Found pet / stray alerts awaiting rescue (from foundReports)
+    const foundAlerts = (foundReports || [])
+      .filter((r) => r.status === 'open' || !r.status)
+      .map((r) => ({
+        id: `notif-found-${r.id || r._id}`,
+        type: 'found_pet_alert',
+        title: `🚨 Stray / Found Pet Alert: ${r.pet_name || r.species || 'Animal'} Awaiting Rescue`,
+        text: `${r.description ? `${r.description}. ` : ''}Found at ${r.location_found || 'Nearby'}. Urgency: ${(r.urgency || 'Safe').toUpperCase()}. Click to review in Rescue Feed & intake into your shelter registry.`,
+        time: r.created_at ? new Date(r.created_at).toLocaleDateString() : 'Active Alert',
+        unread: true,
+        reportId: r.id || r._id,
+      }));
+
+    const rawList = (notificationsList || [])
+      .filter(
+        (n) =>
+          !n.title?.includes('Agreement') &&
+          !n.title?.includes('Contract') &&
+          !n.message?.includes('Agreement') &&
+          !n.message?.includes('Contract')
+      )
+      .map((n) => ({
+        id: n.id || n._id,
+        type: n.type || 'pets',
+        title: n.title,
+        text: n.text || n.message,
+        time: n.created_at ? new Date(n.created_at).toLocaleDateString() : 'Recent',
+        unread: n.unread !== undefined ? n.unread : !n.read,
+        related_id: n.related_id,
+      }));
+
+    if (rawList.length > 0 || foundAlerts.length > 0) {
+      // Merge foundAlerts at the top, avoiding duplicate IDs if rawList already has them
+      const seenIds = new Set();
+      const merged = [];
+      [...foundAlerts, ...rawList].forEach((item) => {
+        const key = item.id || item.title;
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          merged.push(item);
+        }
+      });
+      return merged;
     }
+
     const dynamicNotifs = [];
     (applications || []).slice(0, 5).forEach((app) => {
       dynamicNotifs.push({
@@ -454,13 +540,41 @@ const ShelterDashboardPage = () => {
         unread: v.status === 'pending' || v.status === 'requested',
       });
     });
-    return dynamicNotifs;
-  }, [notificationsList, applications, visits]);
+    return [...foundAlerts, ...dynamicNotifs];
+  }, [foundReports, notificationsList, applications, visits]);
 
   const filteredNotifications = useMemo(() => {
     if (notifTab === 'all') return displayNotifications;
     return displayNotifications.filter((n) => n.type === notifTab);
   }, [displayNotifications, notifTab]);
+
+  // Filtered Community Rescue Reports (Found Pets Feed)
+  const filteredFoundReports = useMemo(() => {
+    let list = [...foundReports];
+    if (rescueFilter !== 'all') {
+      if (rescueFilter === 'urgent') {
+        list = list.filter((r) => r.urgency?.toLowerCase().includes('urgent') || r.urgency?.toLowerCase().includes('injured'));
+      } else if (rescueFilter === 'safe') {
+        list = list.filter((r) => r.urgency?.toLowerCase().includes('safe') || r.urgency?.toLowerCase().includes('contained'));
+      } else if (rescueFilter === 'dog') {
+        list = list.filter((r) => r.species?.toLowerCase().includes('dog') || r.species?.toLowerCase().includes('puppy'));
+      } else if (rescueFilter === 'cat') {
+        list = list.filter((r) => r.species?.toLowerCase().includes('cat') || r.species?.toLowerCase().includes('kitten'));
+      }
+    }
+    if (rescueSearch.trim()) {
+      const q = rescueSearch.toLowerCase();
+      list = list.filter((r) =>
+        r.pet_name?.toLowerCase().includes(q) ||
+        r.species?.toLowerCase().includes(q) ||
+        r.location_found?.toLowerCase().includes(q) ||
+        r.description?.toLowerCase().includes(q) ||
+        r.finder_name?.toLowerCase().includes(q) ||
+        r.finder_phone?.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [foundReports, rescueFilter, rescueSearch]);
 
   // -------------------------------------------------------------
   // Actions: Pet Availability Toggle
@@ -537,6 +651,24 @@ const ShelterDashboardPage = () => {
         }
       },
     });
+  };
+
+  const handleReviewApp = async (app) => {
+    try {
+      if (app.id && !String(app.id).startsWith('A')) {
+        await adoptionsApi.updateStatus(app.id, { status: 'under_review', notify: false });
+      }
+      setApplications((prev) =>
+        prev.map((a) => (a.id === app.id ? { ...a, status: 'under_review' } : a))
+      );
+      if (viewingApp && viewingApp.id === app.id) {
+        setViewingApp((prev) => ({ ...prev, status: 'under_review' }));
+      }
+      showToast(`Application for ${app.pet?.name || 'Pet'} (${app.adopter_name}) is now Under Review.`, 'success');
+    } catch (err) {
+      console.error('Review status error:', err);
+      showToast(err.response?.data?.error || err.message || 'Failed to update status to Under Review.', 'error');
+    }
   };
 
   // -------------------------------------------------------------
@@ -741,34 +873,34 @@ const ShelterDashboardPage = () => {
         {activeTab === 'overview' && (
           <div className="shelter-overview-content-layout">
 
-            {/* 1. TOP BANNER: Verified & Approved Rescue Partner Card (Exact Match to Mockup) */}
-            <div className="shelter-partner-status-card">
-              <div className="shelter-partner-status-left">
-                <div className="shelter-partner-shield-circle">
-                  <Check size={22} strokeWidth={3.2} />
-                </div>
-                <div className="shelter-partner-info-wrap">
-                  <div className="shelter-partner-headline-row">
-                    <span className="shelter-partner-headline">Verified &amp; Approved Rescue Partner</span>
-                    <span className="shelter-partner-active-chip">Active Partner</span>
-                  </div>
-                  <p className="shelter-partner-subtext">
-                    Your shelter registration is approved and in good standing. Public pet listings, official adoption certificates, and Meet &amp; Greet appointments are fully active.
-                  </p>
-                </div>
+            {/* 0. WELCOME HEADER (Exact Match to Mockup media_1795435496715_40a1b1db.jpg) */}
+            <div className="shelter-welcome-banner">
+              <div className="shelter-welcome-left">
+                <span className="shelter-welcome-greeting">Welcome back,</span>
+                <h1 className="shelter-welcome-title">
+                  {shelterDisplayName} <span className="shelter-welcome-leaf">🍃</span>
+                </h1>
+                <p className="shelter-welcome-subtitle">
+                  Manage your shelter, pets, adoptions and rescue activities from one place.
+                </p>
               </div>
-              <div className="shelter-partner-status-right">
-                <div className="shelter-partner-license-badge">
-                  <FileText size={20} className="license-badge-icon" />
-                  <div className="license-badge-text">
-                    <span className="license-badge-label">NGO License</span>
-                    <span className="license-badge-num">#{regNumber}</span>
+              <div className="shelter-welcome-right">
+                <div className="shelter-welcome-license-card">
+                  <div className="shelter-welcome-license-icon-wrap">
+                    <FileText size={22} className="shelter-welcome-license-icon" />
+                  </div>
+                  <div className="shelter-welcome-license-info">
+                    <span className="shelter-welcome-license-label">NGO License</span>
+                    <span className="shelter-welcome-license-num">#{regNumber}</span>
                   </div>
                 </div>
               </div>
+              {/* Decorative faint watermark paws */}
+              <div className="shelter-watermark-paw left" aria-hidden="true">🐾</div>
+              <div className="shelter-watermark-paw right" aria-hidden="true">🐾</div>
             </div>
 
-            {/* 2. COMPOSITE HERO SECTION (Left Showcase Banner + Right 3 Story Cards Stack) */}
+            {/* 1. COMPOSITE HERO SECTION (Left Showcase Banner + Right 3 Story Cards Stack) */}
             <section className="shelter-hero-composite-row">
 
               {/* Part A: Left Showcase Banner Card */}
@@ -797,12 +929,14 @@ const ShelterDashboardPage = () => {
                 </div>
                 <div className="shelter-hero-gradient-mask" />
 
-                {/* Content on Left with Animated Transition */}
-                <div className="shelter-hero-content" key={heroSlideIdx}>
-                  <div className="shelter-hero-overline">{currentHeroSlide.overline}</div>
-                  <h1 className="shelter-hero-main-title">{currentHeroSlide.title}</h1>
-                  <div className="shelter-hero-values-line">{currentHeroSlide.values}</div>
-                  <p className="shelter-hero-desc">{currentHeroSlide.desc}</p>
+                {/* Content on Left: Stable container with smooth fading text and static buttons */}
+                <div className="shelter-hero-content">
+                  <div className="shelter-hero-text-block" key={heroSlideIdx}>
+                    <div className="shelter-hero-overline">{currentHeroSlide.overline}</div>
+                    <h1 className="shelter-hero-main-title">{currentHeroSlide.title}</h1>
+                    <div className="shelter-hero-values-line">{currentHeroSlide.values}</div>
+                    <p className="shelter-hero-desc">{currentHeroSlide.desc}</p>
+                  </div>
 
                   <div className="shelter-hero-btns-row">
                     <Link to="/pets/new" className="shelter-hero-btn-add">
@@ -814,6 +948,13 @@ const ShelterDashboardPage = () => {
                       onClick={() => handleTabChange('pets')}
                     >
                       <ListFilter size={16} /> View Pet Listings
+                    </button>
+                    <button
+                      type="button"
+                      className="shelter-hero-btn-rescue-white"
+                      onClick={() => handleTabChange('rescue_feed')}
+                    >
+                      <AlertCircle size={15} /> Rescue Feed ({foundReports.length})
                     </button>
                   </div>
                 </div>
@@ -906,13 +1047,12 @@ const ShelterDashboardPage = () => {
                   <PawPrint size={22} />
                 </div>
                 <div className="kpi-card-content">
-                  <div className="kpi-card-number">{stats?.total_listings ?? (pets.length > 0 ? pets.length : 13)}</div>
+                  <div className="kpi-card-number">{stats?.total_listings ?? (pets.length > 0 ? pets.length : 16)}</div>
                   <div className="kpi-card-label">Total Pets</div>
                 </div>
-                <svg className="kpi-sparkline" width="56" height="22" viewBox="0 0 56 22" fill="none">
-                  <path d="M1 17C10 17 14 6 24 10C32 13 38 4 46 8C50 10 53 6 55 3" stroke="#22C55E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                <svg className="kpi-sparkline" width="68" height="26" viewBox="0 0 68 26" fill="none">
+                  <path d="M1 21C12 21 18 6 30 11C40 15 48 5 57 10C61 12 65 8 67 4" stroke="#22C55E" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                <ChevronRight size={18} className="kpi-card-arrow" />
               </div>
 
               {/* Card 2: Adoption Applications */}
@@ -930,10 +1070,9 @@ const ShelterDashboardPage = () => {
                   </div>
                   <div className="kpi-card-label">Adoption Applications</div>
                 </div>
-                <svg className="kpi-sparkline" width="56" height="22" viewBox="0 0 56 22" fill="none">
-                  <path d="M1 16C10 16 16 8 24 12C32 15 38 6 46 9C50 11 53 6 55 4" stroke="#3B82F6" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                <svg className="kpi-sparkline" width="68" height="26" viewBox="0 0 68 26" fill="none">
+                  <path d="M1 20C12 20 19 8 30 13C40 17 48 6 57 10C61 12 65 7 67 4" stroke="#3B82F6" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                <ChevronRight size={18} className="kpi-card-arrow" />
               </div>
 
               {/* Card 3: Meet & Greets */}
@@ -951,10 +1090,9 @@ const ShelterDashboardPage = () => {
                   </div>
                   <div className="kpi-card-label">Upcoming Meet &amp; Greets</div>
                 </div>
-                <svg className="kpi-sparkline" width="56" height="22" viewBox="0 0 56 22" fill="none">
-                  <path d="M1 17C10 17 15 7 24 11C32 14 38 5 46 8C50 10 53 6 55 3" stroke="#F59E0B" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                <svg className="kpi-sparkline" width="68" height="26" viewBox="0 0 68 26" fill="none">
+                  <path d="M1 21C12 21 19 7 30 12C40 16 48 5 57 9C61 11 65 7 67 3" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                <ChevronRight size={18} className="kpi-card-arrow" />
               </div>
 
               {/* Card 4: Messages */}
@@ -967,13 +1105,12 @@ const ShelterDashboardPage = () => {
                   <MessageSquare size={22} />
                 </div>
                 <div className="kpi-card-content">
-                  <div className="kpi-card-number">{unreadCount || (stats?.unread_messages ?? 8)}</div>
+                  <div className="kpi-card-number">{unreadCount || (stats?.unread_messages ?? 16)}</div>
                   <div className="kpi-card-label">Unread Messages</div>
                 </div>
-                <svg className="kpi-sparkline" width="56" height="22" viewBox="0 0 56 22" fill="none">
-                  <path d="M1 16C10 16 14 6 22 10C30 14 36 5 44 9C49 11 52 7 55 4" stroke="#A855F7" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                <svg className="kpi-sparkline" width="68" height="26" viewBox="0 0 68 26" fill="none">
+                  <path d="M1 20C12 20 18 7 28 12C38 16 46 6 55 10C61 12 64 8 67 4" stroke="#A855F7" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                <ChevronRight size={18} className="kpi-card-arrow" />
               </div>
 
             </section>
@@ -1527,6 +1664,313 @@ const ShelterDashboardPage = () => {
         )}
 
         {/* =========================================================
+            COMMUNITY RESCUE FEED: FOUND PET ALERTS
+           ========================================================= */}
+        {activeTab === 'rescue_feed' && (
+          <div className="shelter-rescue-feed-layout">
+            <div className="shelter-screen-header">
+              <div className="shelter-screen-header-left">
+                <div className="shelter-screen-title-row" style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+                  <h2 className="shelter-screen-title" style={{ margin: 0 }}>Community Stray &amp; Found Pet Alerts</h2>
+                  <span className="shelter-badge-counter" style={{ background: '#DC2626', color: '#fff', padding: '0.2rem 0.75rem', borderRadius: '999px', fontSize: '0.82rem', fontWeight: 'bold' }}>
+                    {filteredFoundReports.length} Open Alert{filteredFoundReports.length !== 1 ? 's' : ''}
+                  </span>
+                </div>
+                <p className="shelter-screen-desc" style={{ marginTop: '0.5rem', color: 'var(--shelter-text-body)', maxWidth: '900px' }}>
+                  Live reports submitted by citizens and finders across the community. Any registered shelter can claim a pet into their intake registry to provide medical care, boarding, and adoption placement. Claiming automatically removes the alert for all other shelters.
+                </p>
+              </div>
+              <div className="shelter-screen-header-right">
+                <button
+                  type="button"
+                  className="shelter-hero-btn-listings"
+                  onClick={fetchFoundReports}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.6rem 1rem', borderRadius: '10px' }}
+                  title="Refresh Reports"
+                >
+                  <RefreshCw size={15} /> Refresh Alerts
+                </button>
+              </div>
+            </div>
+
+            {/* Filter & Search Bar */}
+            <div className="shelter-pet-filter-bar" style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between', margin: '1.5rem 0' }}>
+              <div className="shelter-search-box-wrap" style={{ position: 'relative', minWidth: '320px', flex: '1' }}>
+                <Search size={16} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--shelter-text-muted)' }} />
+                <input
+                  type="text"
+                  placeholder="Search by pet name, species, location, finder..."
+                  value={rescueSearch}
+                  onChange={(e) => setRescueSearch(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.65rem 2.2rem 0.65rem 2.5rem',
+                    borderRadius: '10px',
+                    border: '1px solid var(--shelter-card-border)',
+                    outline: 'none',
+                    fontSize: '0.9rem'
+                  }}
+                />
+                {rescueSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setRescueSearch('')}
+                    style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--shelter-text-muted)' }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {[
+                  { key: 'all', label: 'All Alerts' },
+                  { key: 'urgent', label: '🚨 Urgent Medical' },
+                  { key: 'dog', label: '🐕 Dogs / Puppies' },
+                  { key: 'cat', label: '🐈 Cats / Kittens' },
+                  { key: 'safe', label: '🛡️ Safe & Contained' },
+                ].map((flt) => (
+                  <button
+                    key={flt.key}
+                    type="button"
+                    onClick={() => setRescueFilter(flt.key)}
+                    style={{
+                      padding: '0.5rem 0.9rem',
+                      borderRadius: '999px',
+                      fontSize: '0.82rem',
+                      fontWeight: '600',
+                      border: rescueFilter === flt.key ? '1px solid #0E3628' : '1px solid var(--shelter-card-border)',
+                      background: rescueFilter === flt.key ? '#0E3628' : '#FFFFFF',
+                      color: rescueFilter === flt.key ? '#FFFFFF' : 'var(--shelter-text-body)',
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    {flt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Cards Grid */}
+            {filteredFoundReports.length === 0 ? (
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  borderRadius: '16px',
+                  border: '1px dashed #D0DBD4',
+                  padding: '4rem 2rem',
+                  textAlign: 'center',
+                  maxWidth: '650px',
+                  margin: '2rem auto'
+                }}
+              >
+                <div style={{
+                  width: '64px',
+                  height: '64px',
+                  borderRadius: '50%',
+                  background: '#FEF3C7',
+                  color: '#D97706',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  margin: '0 auto 1.2rem auto'
+                }}>
+                  <PawPrint size={32} />
+                </div>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: '700', color: 'var(--shelter-text-dark)', marginBottom: '0.5rem' }}>
+                  {foundReports.length === 0 ? 'No Open Stray or Found Pet Alerts' : 'No matching reports found'}
+                </h3>
+                <p style={{ color: 'var(--shelter-text-muted)', fontSize: '0.92rem', lineHeight: '1.5', marginBottom: '1.5rem' }}>
+                  {foundReports.length === 0
+                    ? 'All community stray and found pet alerts have been claimed and safely sheltered, or none are currently open. When a citizen submits a found pet on the home screen, it will appear here instantly.'
+                    : 'Try modifying your search query or switching filters to see other reports.'}
+                </p>
+                <Link
+                  to="/"
+                  className="shelter-hero-btn-add"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', textDecoration: 'none' }}
+                >
+                  <ExternalLink size={15} /> Visit Public Home Screen
+                </Link>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '1.5rem', marginTop: '1rem' }}>
+                {filteredFoundReports.map((report) => {
+                  const isClaiming = claimingReportId === report.id;
+                  const isUrgent = report.urgency?.toLowerCase().includes('urgent') || report.urgency?.toLowerCase().includes('injured');
+
+                  const rawImg = report.image_url;
+                  const displayImg = rawImg
+                    ? (rawImg.startsWith('http') ? rawImg : `http://localhost:8000${rawImg}`)
+                    : 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?auto=format&fit=crop&w=600&q=80';
+
+                  return (
+                    <div
+                      key={report.id}
+                      style={{
+                        background: '#FFFFFF',
+                        borderRadius: '16px',
+                        border: isUrgent ? '2px solid #F87171' : '1px solid var(--shelter-card-border)',
+                        overflow: 'hidden',
+                        boxShadow: 'var(--shelter-shadow-sm)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        transition: 'transform 0.2s ease, box-shadow 0.2s ease'
+                      }}
+                    >
+                      {/* Pet Image Frame */}
+                      <div style={{ position: 'relative', width: '100%', height: '220px', backgroundColor: '#E2E8F0' }}>
+                        <img
+                          src={displayImg}
+                          alt={report.pet_name || 'Found Pet'}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          onError={(e) => {
+                            e.target.src = 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?auto=format&fit=crop&w=600&q=80';
+                          }}
+                        />
+                        <div style={{ position: 'absolute', top: '12px', left: '12px', display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <span style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '0.75rem',
+                            fontWeight: '700',
+                            backgroundColor: isUrgent ? '#DC2626' : '#2563EB',
+                            color: '#FFFFFF',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                          }}>
+                            {report.urgency || 'Stray / Wandering'}
+                          </span>
+                          <span style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '0.75rem',
+                            fontWeight: '700',
+                            backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                            backdropFilter: 'blur(4px)',
+                            color: '#FFFFFF'
+                          }}>
+                            {report.species || 'Unknown'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Card Content */}
+                      <div style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', flex: 1 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
+                          <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '700', color: 'var(--shelter-text-dark)' }}>
+                            {report.pet_name ? report.pet_name : `Found ${report.species || 'Pet'}`}
+                          </h3>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.78rem', color: 'var(--shelter-text-muted)', whiteSpace: 'nowrap' }}>
+                            <Clock size={12} />
+                            {report.created_at ? new Date(report.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recent'}
+                          </span>
+                        </div>
+
+                        {/* Location */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#166534', fontSize: '0.88rem', fontWeight: '600', marginBottom: '0.75rem' }}>
+                          <MapPin size={15} style={{ flexShrink: 0, color: '#15803D' }} />
+                          <span>{report.location_found || 'Location not specified'}</span>
+                        </div>
+
+                        {/* Description */}
+                        {report.description && (
+                          <p style={{
+                            fontSize: '0.88rem',
+                            color: 'var(--shelter-text-body)',
+                            lineHeight: '1.45',
+                            margin: '0 0 1rem 0',
+                            background: '#F8FAF9',
+                            padding: '0.75rem',
+                            borderRadius: '8px',
+                            fontStyle: 'italic',
+                            borderLeft: '3px solid #164E3A'
+                          }}>
+                            "{report.description}"
+                          </p>
+                        )}
+
+                        {/* Finder Info Box */}
+                        <div style={{
+                          background: '#F1F5F9',
+                          borderRadius: '10px',
+                          padding: '0.75rem 0.9rem',
+                          marginBottom: '1.25rem',
+                          marginTop: 'auto'
+                        }}>
+                          <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: '700', color: '#64748B', marginBottom: '0.35rem' }}>
+                            Finder Contact
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#1E293B', fontWeight: '600' }}>
+                              <User size={13} style={{ color: '#64748B' }} />
+                              <span>{report.finder_name || 'Anonymous Community Finder'}</span>
+                            </div>
+                            {report.finder_phone && (
+                              <a
+                                href={`tel:${report.finder_phone}`}
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#0284C7', textDecoration: 'none', fontWeight: '600' }}
+                              >
+                                <Phone size={13} />
+                                <span>{report.finder_phone}</span>
+                              </a>
+                            )}
+                            {report.finder_email && (
+                              <a
+                                href={`mailto:${report.finder_email}`}
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#64748B', textDecoration: 'none' }}
+                              >
+                                <Mail size={13} />
+                                <span>{report.finder_email}</span>
+                              </a>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Action Claim Button */}
+                        <button
+                          type="button"
+                          disabled={isClaiming}
+                          onClick={() => handleClaimFoundPet(report)}
+                          style={{
+                            width: '100%',
+                            padding: '0.85rem',
+                            borderRadius: '12px',
+                            border: 'none',
+                            background: 'linear-gradient(135deg, #0E3628 0%, #15803D 100%)',
+                            color: '#FFFFFF',
+                            fontSize: '0.95rem',
+                            fontWeight: '700',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '0.5rem',
+                            cursor: isClaiming ? 'not-allowed' : 'pointer',
+                            opacity: isClaiming ? 0.7 : 1,
+                            boxShadow: '0 4px 12px rgba(14, 54, 40, 0.15)',
+                            transition: 'all 0.2s ease'
+                          }}
+                        >
+                          {isClaiming ? (
+                            <>
+                              <RefreshCw size={16} className="spin-icon" /> Claiming &amp; Adding...
+                            </>
+                          ) : (
+                            <>
+                              <Plus size={16} /> + Claim &amp; Add to Shelter
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* =========================================================
             SCREEN 5 & 6: ADOPTION APPLICATIONS
            ========================================================= */}
         {activeTab === 'applications' && (
@@ -1582,6 +2026,16 @@ const ShelterDashboardPage = () => {
                       </button>
                     ) : (
                       <>
+                        {viewingApp.status !== 'under_review' && viewingApp.status !== 'rejected' && viewingApp.status !== 'completed' && (
+                          <button
+                            type="button"
+                            className="shelter-btn-secondary"
+                            style={{ color: '#B45309', borderColor: '#FCD34D', backgroundColor: '#FFFBEB', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                            onClick={() => handleReviewApp(viewingApp)}
+                          >
+                            <Clock size={14} /> Start Review
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="shelter-btn-primary"
@@ -1878,6 +2332,16 @@ const ShelterDashboardPage = () => {
                               </button>
                             ) : (
                               <>
+                                {app.status !== 'under_review' && app.status !== 'rejected' && app.status !== 'completed' && (
+                                  <button
+                                    type="button"
+                                    className="shelter-btn-secondary"
+                                    style={{ color: '#B45309', borderColor: '#FCD34D', backgroundColor: '#FFFBEB', display: 'flex', alignItems: 'center', gap: '0.35rem', justifyContent: 'center' }}
+                                    onClick={() => handleReviewApp(app)}
+                                  >
+                                    <Clock size={14} /> Start Review
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="shelter-btn-primary"
@@ -1913,21 +2377,8 @@ const ShelterDashboardPage = () => {
             <div className="shelter-page-header-row">
               <div>
                 <h1 className="shelter-page-heading">Meet &amp; Greet Visits</h1>
-                <p className="shelter-page-subtext">Schedule and manage in-person meetings</p>
+                <p className="shelter-page-subtext">Manage in-person meetings requested by adopters</p>
               </div>
-              <button
-                type="button"
-                className="shelter-btn-primary"
-                onClick={() => {
-                  if (pets && pets.length > 0) {
-                    setSchedulingVisitData({ pet: pets[0] });
-                  } else {
-                    showToast('Please list a pet first before scheduling visits.', 'error');
-                  }
-                }}
-              >
-                <Plus size={18} /> Schedule New Visit
-              </button>
             </div>
 
             {/* Filter Tabs */}
@@ -2066,6 +2517,13 @@ const ShelterDashboardPage = () => {
               </button>
               <button
                 type="button"
+                className={`shelter-status-pill-btn ${notifTab === 'found_pet_alert' ? 'active' : ''}`}
+                onClick={() => setNotifTab('found_pet_alert')}
+              >
+                🚨 Rescue Alerts ({displayNotifications.filter(n => n.type === 'found_pet_alert').length})
+              </button>
+              <button
+                type="button"
                 className={`shelter-status-pill-btn ${notifTab === 'application' ? 'active' : ''}`}
                 onClick={() => setNotifTab('application')}
               >
@@ -2093,29 +2551,84 @@ const ShelterDashboardPage = () => {
                 <div style={{ textAlign: 'center', padding: '3.5rem 1rem', background: '#FFFFFF', borderRadius: 16, border: '1px solid #E5E0D8' }}>
                   <Bell size={48} color="#174C38" style={{ margin: '0 auto 0.75rem auto' }} />
                   <div style={{ fontWeight: 800, fontSize: '1.1rem', color: '#162620', marginBottom: '0.35rem' }}>No notifications</div>
-                  <p style={{ color: '#7A9187', fontSize: '0.88rem' }}>You're all caught up! New updates on your applications and visits will appear here.</p>
+                  <p style={{ color: '#7A9187', fontSize: '0.88rem' }}>You're all caught up! New updates on your applications, visits, and rescue alerts will appear here.</p>
                 </div>
               ) : (
                 filteredNotifications.map((notif) => (
-                  <div key={notif.id} className="shelter-notification-item">
+                  <div
+                    key={notif.id}
+                    className={`shelter-notification-item ${notif.type === 'found_pet_alert' ? 'shelter-notif-rescue-alert' : ''}`}
+                    onClick={() => {
+                      if (notif.type === 'found_pet_alert') {
+                        handleTabChange('rescue_feed');
+                      } else if (notif.type === 'application') {
+                        handleTabChange('applications');
+                      } else if (notif.type === 'visit') {
+                        handleTabChange('visits');
+                      } else if (notif.type === 'pets') {
+                        handleTabChange('pets');
+                      }
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <div
                       className="shelter-notif-icon-box"
                       style={{
-                        backgroundColor: notif.type === 'application' ? '#FEF3C7' : notif.type === 'visit' ? '#E0F2FE' : '#E8F5E9',
-                        color: notif.type === 'application' ? '#D97706' : notif.type === 'visit' ? '#0284C7' : '#15803D',
+                        backgroundColor:
+                          notif.type === 'found_pet_alert'
+                            ? '#FEE2E2'
+                            : notif.type === 'application'
+                            ? '#FEF3C7'
+                            : notif.type === 'visit'
+                            ? '#E0F2FE'
+                            : '#E8F5E9',
+                        color:
+                          notif.type === 'found_pet_alert'
+                            ? '#DC2626'
+                            : notif.type === 'application'
+                            ? '#D97706'
+                            : notif.type === 'visit'
+                            ? '#0284C7'
+                            : '#15803D',
                       }}
                     >
+                      {notif.type === 'found_pet_alert' && <AlertCircle size={22} />}
                       {notif.type === 'application' && <FileText size={20} />}
                       {notif.type === 'visit' && <Calendar size={20} />}
                       {notif.type === 'pets' && <PawPrint size={20} />}
                     </div>
 
                     <div className="shelter-notif-body">
-                      <div className="shelter-notif-title">{notif.title}</div>
+                      <div className="shelter-notif-title-row" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <span className="shelter-notif-title">{notif.title}</span>
+                        {notif.type === 'found_pet_alert' && (
+                          <span style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '0.15rem 0.5rem',
+                            borderRadius: '9999px',
+                            backgroundColor: '#FEE2E2',
+                            color: '#DC2626',
+                            border: '1px solid #FCA5A5'
+                          }}>
+                            Live Feed
+                          </span>
+                        )}
+                      </div>
                       <p className="shelter-notif-text">{notif.text}</p>
                     </div>
 
-                    <div className="shelter-notif-right">
+                    <div className="shelter-notif-right" style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                      {notif.type === 'found_pet_alert' && (
+                        <span style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          color: '#DC2626',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          Open Feed →
+                        </span>
+                      )}
                       <span>{notif.time}</span>
                       {notif.unread && <span className="shelter-unread-dot" />}
                       <ChevronRight size={16} />

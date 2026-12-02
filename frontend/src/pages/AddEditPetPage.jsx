@@ -327,7 +327,7 @@ const AddEditPetPage = () => {
                     <input
                       type="number"
                       name="age"
-                      step="0.5"
+                      step="any"
                       min="0.1"
                       className="shelter-form-input"
                       value={formData.age}

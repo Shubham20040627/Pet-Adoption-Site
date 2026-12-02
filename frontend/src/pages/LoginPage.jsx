@@ -18,7 +18,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import GoogleAuthButton from '../components/GoogleAuthButton';
 import PawConnectLogo from '../components/PawConnectLogo';
-import TurnstileWidget from '../components/TurnstileWidget';
 import '../styles/login-page.css';
 
 // High-resolution pet photos matching the reference mockup
@@ -92,7 +91,6 @@ const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [turnstileToken, setTurnstileToken] = useState('');
 
   // Slider state
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -126,14 +124,8 @@ const LoginPage = () => {
     setLoading(true);
     setError(null);
 
-    if (!turnstileToken) {
-      setError('Please click the "Verify you are human" checkbox before signing in.');
-      setLoading(false);
-      return;
-    }
-
     try {
-      const res = await login({ email, password, turnstile_token: turnstileToken });
+      const res = await login({ email, password });
       if (redirectUrl) {
         navigate(redirectUrl);
       } else if (res.user.role === 'admin') {
@@ -406,11 +398,6 @@ const LoginPage = () => {
                 </button>
               </div>
 
-              {/* Cloudflare Turnstile "Tick Thing" */}
-              <TurnstileWidget
-                onVerify={(token) => setTurnstileToken(token)}
-                onExpire={() => setTurnstileToken('')}
-              />
 
               {/* Submit Button */}
               <button

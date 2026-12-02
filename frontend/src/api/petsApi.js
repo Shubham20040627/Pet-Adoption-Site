@@ -41,4 +41,12 @@ export const petsApi = {
     const res = await api.post('/pets/match/', preferences);
     return res.data;
   },
+
+  reportFoundPet: async (formData) => {
+    const isFormData = formData instanceof FormData;
+    const res = await api.post('/pets/report-found/', formData, {
+      headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined,
+    });
+    return res.data;
+  },
 };

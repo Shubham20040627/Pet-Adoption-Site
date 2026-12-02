@@ -15,6 +15,7 @@ import {
   ExternalLink,
   Menu,
   X,
+  Radio,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import '../styles/shelter-navbar.css';
@@ -81,18 +82,18 @@ const ShelterNavbar = ({ onSearch }) => {
   const shelterName = 
     (user?.role === 'shelter' ? (user?.shelter?.shelter_name || user?.name || user?.shelter_name) : null) || 
     user?.shelter?.shelter_name || 
-    'Hope & Paws Shelter';
+    'Hope & Paws Animal Sanctuary';
   const regNo = user?.shelter?.registration_number || user?.registration_number || 'AWBI-2026-8941';
   const logoUrl = user?.shelter?.logo_url || user?.logo_url || '';
   const initial = shelterName ? shelterName.trim().charAt(0).toUpperCase() : 'H';
-  const displayNotifCount = unreadCount || 8;
+  const displayNotifCount = unreadCount || 16;
 
   return (
     <header className="shelter-navbar-wrapper" ref={navRef}>
       <div className="shelter-navbar-container">
         
-        {/* 1. Left: PawConnect Brand Logo with Subtitle (Exact Match to Mockup) */}
-        <div className="shelter-navbar-left">
+        {/* Left & Middle Group: Brand Logo + Divider + Navigation Links */}
+        <div className="shelter-navbar-left-group">
           <Link to="/shelter-dashboard" className="shelter-navbar-brand-link" aria-label="PawConnect Shelter Portal Home">
             <div className="shelter-brand-logo-custom">
               <PawPrint size={22} className="shelter-brand-icon-green" />
@@ -102,169 +103,124 @@ const ShelterNavbar = ({ onSearch }) => {
               </div>
             </div>
           </Link>
-        </div>
 
-        <div className="shelter-nav-brand-divider" />
+          <div className="shelter-nav-brand-divider" />
 
-        {/* 2. Middle: Navigation Links & Interactive Dropdowns (Exact Match to Mockup) */}
-        <nav className="shelter-nav-links-desktop" aria-label="Shelter portal navigation">
-          
-          {/* Overview Pill */}
-          <NavLink
-            to="/shelter-dashboard?tab=overview"
-            className={() => `shelter-nav-pill-btn ${isOverview ? 'active' : ''}`}
-          >
-            <Home size={15} className="shelter-nav-icon" />
-            <span>Overview</span>
-          </NavLink>
+          {/* Navigation Links & Interactive Dropdowns */}
+          <nav className="shelter-nav-links-desktop" aria-label="Shelter portal navigation">
+            
+            {/* Overview Pill */}
+            <NavLink
+              to="/shelter-dashboard?tab=overview"
+              className={() => `shelter-nav-pill-btn ${isOverview ? 'active' : ''}`}
+            >
+              <Home size={15} className="shelter-nav-icon" />
+              <span>Overview</span>
+            </NavLink>
 
-          {/* Pet Management Dropdown */}
-          <div className="shelter-nav-dropdown-wrap">
-            <button
-              type="button"
+            {/* Pet Management Dropdown */}
+            <div className="shelter-nav-dropdown-wrap">
+              <button
+                type="button"
+                className={`shelter-nav-item-btn ${
+                  openDropdown === 'pets' || currentTab === 'pets' || location.pathname.startsWith('/pets')
+                    ? 'active'
+                    : ''
+                }`}
+                onClick={() => toggleDropdown('pets')}
+                aria-expanded={openDropdown === 'pets'}
+              >
+                <PawPrint size={15} className="shelter-nav-icon" />
+                <span>Pet Management</span>
+                <ChevronDown size={13} className={`shelter-chevron ${openDropdown === 'pets' ? 'rotated' : ''}`} />
+              </button>
+
+              {openDropdown === 'pets' && (
+                <div className="shelter-dropdown-menu">
+                  <Link to="/shelter-dashboard?tab=pets" className="shelter-dropdown-item" onClick={() => setOpenDropdown(null)}>
+                    <PawPrint size={15} />
+                    <span>Manage Pets</span>
+                  </Link>
+                  <Link to="/pets/new" className="shelter-dropdown-item highlight" onClick={() => setOpenDropdown(null)}>
+                    <Plus size={15} />
+                    <span>+ Add Pet</span>
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {/* Applications Link */}
+            <Link
+              to="/shelter-dashboard?tab=applications"
               className={`shelter-nav-item-btn ${
-                openDropdown === 'pets' || currentTab === 'pets' || location.pathname.startsWith('/pets')
+                (location.pathname === '/shelter-dashboard' || location.pathname === '/shelter_dashboard') && currentTab === 'applications'
                   ? 'active'
                   : ''
               }`}
-              onClick={() => toggleDropdown('pets')}
-              aria-expanded={openDropdown === 'pets'}
-            >
-              <PawPrint size={15} className="shelter-nav-icon" />
-              <span>Pet Management</span>
-              <ChevronDown size={13} className={`shelter-chevron ${openDropdown === 'pets' ? 'rotated' : ''}`} />
-            </button>
-
-            {openDropdown === 'pets' && (
-              <div className="shelter-dropdown-menu">
-                <Link to="/shelter-dashboard?tab=pets" className="shelter-dropdown-item" onClick={() => setOpenDropdown(null)}>
-                  <PawPrint size={15} />
-                  <span>Manage Pets</span>
-                </Link>
-                <Link to="/pets/new" className="shelter-dropdown-item highlight" onClick={() => setOpenDropdown(null)}>
-                  <Plus size={15} />
-                  <span>+ Add Pet</span>
-                </Link>
-              </div>
-            )}
-          </div>
-
-          {/* Applications Dropdown */}
-          <div className="shelter-nav-dropdown-wrap">
-            <button
-              type="button"
-              className={`shelter-nav-item-btn ${
-                openDropdown === 'apps' || currentTab === 'applications' ? 'active' : ''
-              }`}
-              onClick={() => toggleDropdown('apps')}
-              aria-expanded={openDropdown === 'apps'}
             >
               <FileText size={15} className="shelter-nav-icon" />
               <span>Applications</span>
-              <ChevronDown size={13} className={`shelter-chevron ${openDropdown === 'apps' ? 'rotated' : ''}`} />
-            </button>
+            </Link>
 
-            {openDropdown === 'apps' && (
-              <div className="shelter-dropdown-menu">
-                <Link to="/shelter-dashboard?tab=applications" className="shelter-dropdown-item" onClick={() => setOpenDropdown(null)}>
-                  <FileText size={15} />
-                  <span>Adoption Applications</span>
-                </Link>
-              </div>
-            )}
-          </div>
-
-          {/* Meet & Greets Dropdown */}
-          <div className="shelter-nav-dropdown-wrap">
-            <button
-              type="button"
+            {/* Meet & Greets Link */}
+            <Link
+              to="/shelter-dashboard?tab=visits"
               className={`shelter-nav-item-btn ${
-                openDropdown === 'visits' || currentTab === 'visits' ? 'active' : ''
+                (location.pathname === '/shelter-dashboard' || location.pathname === '/shelter_dashboard') && currentTab === 'visits'
+                  ? 'active'
+                  : ''
               }`}
-              onClick={() => toggleDropdown('visits')}
-              aria-expanded={openDropdown === 'visits'}
             >
               <Calendar size={15} className="shelter-nav-icon" />
               <span>Meet &amp; Greets</span>
-              <ChevronDown size={13} className={`shelter-chevron ${openDropdown === 'visits' ? 'rotated' : ''}`} />
-            </button>
+            </Link>
 
-            {openDropdown === 'visits' && (
-              <div className="shelter-dropdown-menu">
-                <Link to="/shelter-dashboard?tab=visits" className="shelter-dropdown-item" onClick={() => setOpenDropdown(null)}>
-                  <Calendar size={15} />
-                  <span>Appointments</span>
-                </Link>
-              </div>
-            )}
-          </div>
+            {/* Rescue Feed Link */}
+            <Link
+              to="/shelter-dashboard?tab=rescue_feed"
+              className={`shelter-nav-item-btn ${
+                (location.pathname === '/shelter-dashboard' || location.pathname === '/shelter_dashboard') && currentTab === 'rescue_feed'
+                  ? 'active'
+                  : ''
+              }`}
+              aria-label="View community rescue and found pet alerts"
+            >
+              <Radio size={15} className="shelter-nav-icon" />
+              <span>Rescue Feed</span>
+            </Link>
 
-          {/* Messages Link */}
-          <Link
-            to="/messages"
-            className={`shelter-nav-item-btn ${location.pathname === '/messages' ? 'active' : ''}`}
-          >
-            <Mail size={15} className="shelter-nav-icon" />
-            <span>Messages</span>
-          </Link>
+            {/* Messages Link */}
+            <Link
+              to="/messages"
+              className={`shelter-nav-item-btn ${location.pathname === '/messages' ? 'active' : ''}`}
+            >
+              <Mail size={15} className="shelter-nav-icon" />
+              <span>Messages</span>
+            </Link>
+          </nav>
+        </div>
 
-          {/* Notifications Tab Link */}
+        {/* 3. Right: Notifications & User Profile Pill (Exact Match to Mockup) */}
+        <div className="shelter-navbar-right">
+          
+          {/* Notification Bell with Badge */}
           <Link
             to="/shelter-dashboard?tab=notifications"
-            className={`shelter-nav-item-btn ${
+            className={`shelter-nav-icon-badge-btn ${
               (location.pathname === '/shelter-dashboard' || location.pathname === '/shelter_dashboard') && currentTab === 'notifications'
                 ? 'active'
                 : ''
             }`}
+            title="Notifications"
             aria-label="View notifications"
           >
-            <Bell size={15} className="shelter-nav-icon" />
-            <span>Notifications</span>
+            <Bell size={18} />
             {displayNotifCount > 0 && (
               <span className="shelter-notification-badge">{displayNotifCount}</span>
             )}
           </Link>
 
-        </nav>
-
-        {/* 3. Right: Search Button, Divider & User Profile Pill (Exact Match to Mockup) */}
-        <div className="shelter-navbar-right">
-          
-          {/* Search Trigger or Inline Expandable Form */}
-          <div className="shelter-nav-search-wrap">
-            {isSearchOpen ? (
-              <form onSubmit={handleSearchSubmit} className="shelter-nav-search-form active">
-                <Search size={15} className="shelter-search-icon" />
-                <input
-                  type="text"
-                  placeholder="Search pets, applications..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  autoFocus
-                  onBlur={() => !searchQuery && setIsSearchOpen(false)}
-                  className="shelter-nav-search-input"
-                />
-                <button type="button" className="shelter-search-close-btn" onClick={() => setIsSearchOpen(false)}>
-                  <X size={14} />
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="shelter-nav-search-icon-btn"
-                onClick={() => setIsSearchOpen(true)}
-                title="Search"
-                aria-label="Search shelter portal"
-              >
-                <Search size={18} />
-              </button>
-            )}
-          </div>
-
-          {/* Vertical Divider matching mockup */}
-          <div className="shelter-nav-v-divider" />
-
-          {/* Shelter Staff Profile Pill & Dropdown (Matches Mockup [H] Hope & Paws Sanctuary ˅) */}
+          {/* Shelter Staff Profile Pill & Dropdown (Matches Mockup [H] Hope & Paws Animal S... ˅) */}
           <div className="shelter-user-dropdown-wrap">
             <button
               type="button"
@@ -347,7 +303,7 @@ const ShelterNavbar = ({ onSearch }) => {
               className={`shelter-mobile-link ${isOverview ? 'active' : ''}`}
               onClick={() => setMobileMenuOpen(false)}
             >
-              <LayoutGrid size={18} /> Overview
+              <Home size={18} /> Overview
             </Link>
             <Link
               to="/shelter-dashboard?tab=pets"
@@ -376,6 +332,13 @@ const ShelterNavbar = ({ onSearch }) => {
               onClick={() => setMobileMenuOpen(false)}
             >
               <Calendar size={18} /> Meet &amp; Greets
+            </Link>
+            <Link
+              to="/shelter-dashboard?tab=rescue_feed"
+              className={`shelter-mobile-link ${currentTab === 'rescue_feed' ? 'active' : ''}`}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              <Radio size={18} style={{ color: '#ef4444' }} /> Rescue Feed (Found Pets)
             </Link>
             <Link
               to="/messages"

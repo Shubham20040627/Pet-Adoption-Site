@@ -11,7 +11,7 @@ from rest_framework import status
 from django.contrib.auth.hashers import make_password, check_password
 
 from config.mongodb import get_db, serialize_doc
-from config.auth import generate_jwt_token, IsAuthenticatedMongoUser, verify_turnstile_token
+from config.auth import generate_jwt_token, IsAuthenticatedMongoUser
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -21,15 +21,6 @@ def register_view(request):
     Stores record directly in MongoDB users and shelters collections.
     """
     data = request.data
-
-    # Cloudflare Turnstile Verification Check
-    turnstile_token = data.get('turnstile_token')
-    client_ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR'))
-    if not verify_turnstile_token(turnstile_token, remote_ip=client_ip):
-        return Response(
-            {'error': 'Security check failed. Please check the "Verify you are human" box.'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
 
     name = data.get('name', '').strip()
     email = data.get('email', '').strip().lower()
@@ -164,15 +155,6 @@ def login_view(request):
     Returns JWT token and user profile.
     """
     data = request.data
-
-    # Cloudflare Turnstile Verification Check
-    turnstile_token = data.get('turnstile_token')
-    client_ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR'))
-    if not verify_turnstile_token(turnstile_token, remote_ip=client_ip):
-        return Response(
-            {'error': 'Security check failed. Please check the "Verify you are human" box.'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
 
     email = data.get('email', '').strip().lower()
     password = data.get('password', '')

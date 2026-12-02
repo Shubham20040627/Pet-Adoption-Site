@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Coins, Calculator, ShieldCheck, Heart, Sparkles, Check, 
-  HelpCircle, Printer, ArrowRight, Layers, PawPrint, Info,
+  HelpCircle, ArrowRight, Layers, PawPrint, Info,
   TrendingDown, CheckCircle2, ChevronRight, AlertCircle, ShoppingBag
 } from 'lucide-react';
 import { petsApi } from '../api/petsApi';
@@ -224,10 +224,6 @@ const PetCostCalculatorPage = () => {
   }, [currentPreset, dietTier, groomingPlan, emergencyBuffer, includePreventative, monthlySupplies, setupItems]);
 
   const formatINR = (val) => `₹${Number(val).toLocaleString('en-IN')}`;
-
-  const handlePrint = () => {
-    window.print();
-  };
 
   return (
     <div className="pcc-page">
@@ -613,16 +609,8 @@ const PetCostCalculatorPage = () => {
               </p>
             </div>
 
-            {/* Print & Action Buttons */}
+            {/* Action Buttons */}
             <div className="pcc-summary-actions">
-              <button
-                type="button"
-                className="pcc-btn-print"
-                onClick={handlePrint}
-              >
-                <Printer size={16} /> Print / Save Budget Plan (PDF)
-              </button>
-
               <Link
                 to={`/pets?maxBudget=${calculations.monthlyTotal}`}
                 className="ap-btn-primary"

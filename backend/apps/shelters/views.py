@@ -3,6 +3,7 @@ from bson import ObjectId
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
+from pymongo import ReturnDocument
 
 from config.mongodb import get_db, serialize_doc, serialize_docs
 from config.auth import IsShelter
@@ -238,4 +239,110 @@ def shelter_profile(request):
         db.shelters.update_one({'user_id': shelter_id}, {'$set': updates}, upsert=True)
         updated = db.shelters.find_one({'user_id': shelter_id})
         return Response({'message': 'Shelter profile updated successfully.', 'profile': serialize_doc(updated)})
+
+
+@api_view(['GET'])
+@permission_classes([IsShelter])
+def list_found_reports(request):
+    """
+    Shelter views all open, unclaimed found pet reports in the Community Rescue Feed.
+    Once any shelter claims a report, it is no longer open and automatically disappears.
+    """
+    db = get_db()
+    cursor = db.found_pets.find({'status': 'open'}).sort('created_at', -1)
+    reports = serialize_docs(cursor)
+
+    return Response({
+        'count': len(reports),
+        'reports': reports
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([IsShelter])
+def claim_found_report(request, report_id):
+    """
+    Shelter claims an open found pet report:
+    1. Atomically locks and updates report status from 'open' to 'claimed'.
+    2. Automatically adds the pet to this shelter's active pet listings (db.pets).
+    3. Removes it from the rescue feed for all other shelters.
+    """
+    db = get_db()
+    now = datetime.now(timezone.utc)
+
+    # Determine shelter name
+    shelter_doc = db.shelters.find_one({'user_id': str(request.user.id)})
+    shelter_name = (
+        (shelter_doc.get('shelter_name') if shelter_doc else None) or
+        getattr(request.user, 'name', '') or
+        'Hope & Paws Animal Sanctuary'
+    )
+
+    try:
+        oid = ObjectId(report_id)
+    except Exception:
+        return Response({'error': 'Invalid report ID.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # Atomic claim: only succeeds if status is still 'open'
+    claimed_report = db.found_pets.find_one_and_update(
+        {'_id': oid, 'status': 'open'},
+        {'$set': {
+            'status': 'claimed',
+            'claimed_by_shelter_id': str(request.user.id),
+            'claimed_by_shelter_name': shelter_name,
+            'claimed_at': now,
+            'updated_at': now
+        }},
+        return_document=ReturnDocument.AFTER
+    )
+
+    if not claimed_report:
+        return Response({
+            'error': 'This found pet report has already been claimed by another shelter or is no longer open.'
+        }, status=status.HTTP_409_CONFLICT)
+
+    # Create new pet document in db.pets assigned directly to this shelter
+    species = claimed_report.get('species') or 'Dog'
+    breed = claimed_report.get('breed_guess') or f"Rescue {species} Mix"
+    location = claimed_report.get('location_found') or 'Rescue Intake'
+    finder = claimed_report.get('finder_name') or 'Community Member'
+    phone = claimed_report.get('finder_phone') or ''
+    photo = claimed_report.get('image_url') or '/adopter-hero-pets.jpg'
+
+    pet_doc = {
+        'shelter_id': str(request.user.id),
+        'shelter_name': shelter_name,
+        'name': f"Rescued {species}",
+        'species': species,
+        'breed': breed,
+        'age': 1,
+        'age_unit': 'years',
+        'gender': 'Unknown',
+        'size': 'Medium',
+        'activity_level': 'Moderate',
+        'location': location,
+        'description': f"Community rescue reported by {finder} ({phone}). Finder notes: {claimed_report.get('description', 'Intake in progress.')}",
+        'health_status': f"Intake Status: {claimed_report.get('urgency', 'safe').capitalize()}",
+        'vaccination_status': 'Intake Pending Examination',
+        'deworming_status': 'Pending Intake Examination',
+        'medical_conditions': 'Initial Rescue Health Check Underway',
+        'image_url': photo,
+        'photo_url': photo,
+        'status': 'available',
+        'from_found_report_id': str(claimed_report['_id']),
+        'created_at': now,
+        'updated_at': now,
+    }
+
+    new_pet_res = db.pets.insert_one(pet_doc)
+    pet_doc['_id'] = new_pet_res.inserted_id
+
+    # Update report with created pet ID
+    db.found_pets.update_one({'_id': oid}, {'$set': {'created_pet_id': str(new_pet_res.inserted_id)}})
+
+    return Response({
+        'message': f"Pet successfully claimed! Added to {shelter_name}'s pet listings.",
+        'pet': serialize_doc(pet_doc),
+        'report': serialize_doc(claimed_report)
+    }, status=status.HTTP_200_OK)
 

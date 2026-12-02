@@ -23,6 +23,16 @@ const VerifiedAdopterBadgeCard = ({
     isVerified = true;
   } else if (certData && certData.passed !== false) {
     isVerified = true;
+  } else if (user && user.is_readiness_verified === false) {
+    // Backend explicitly marks user as unverified; clear stale localStorage cache
+    isVerified = false;
+    cert = null;
+    try {
+      localStorage.removeItem(`pawconnect_readiness_verified_${userId}`);
+      localStorage.removeItem(`pawconnect_readiness_cert_${userId}`);
+      localStorage.removeItem('pawconnect_readiness_verified');
+      localStorage.removeItem('pawconnect_readiness_cert');
+    } catch {}
   } else if (user?.is_readiness_verified && user?.readiness_cert) {
     isVerified = true;
     cert = user.readiness_cert;

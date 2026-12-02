@@ -20,4 +20,14 @@ export const shelterApi = {
     const res = await api.put('/shelter/profile/', data);
     return res.data;
   },
+
+  getFoundReports: async () => {
+    const res = await api.get('/shelter/found-reports/');
+    return res.data;
+  },
+
+  claimFoundReport: async (reportId) => {
+    const res = await api.post(`/shelter/found-reports/${reportId}/claim/`);
+    return res.data;
+  },
 };

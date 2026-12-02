@@ -412,3 +412,92 @@ def home_featured(request):
         'recent': recent,
         'species_counts': species_counts
     }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def report_found_pet(request):
+    """
+    Public endpoint: Anyone (guest or registered user) reports a found or stray pet.
+    Broadcasts an alert to all active shelters and saves to db.found_pets.
+    """
+    db = get_db()
+    data = request.data
+
+    species = (data.get('species') or 'Dog').strip()
+    breed_guess = (data.get('breed_guess') or data.get('breed') or '').strip()
+    location_found = (data.get('location_found') or data.get('location') or '').strip()
+    urgency = (data.get('urgency') or 'safe').strip().lower()  # 'safe', 'stray', 'injured'
+    description = (data.get('description') or '').strip()
+    finder_name = (data.get('finder_name') or data.get('name') or '').strip()
+    finder_phone = (data.get('finder_phone') or data.get('phone') or '').strip()
+    finder_email = (data.get('finder_email') or data.get('email') or '').strip()
+
+    if not location_found:
+        return Response({'error': 'Location where the pet was found is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if not finder_phone:
+        return Response({'error': 'Finder contact phone number is required so shelters can coordinate rescue.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # Handle image upload or image URL
+    image_url = (data.get('image_url') or '').strip()
+    image_file = request.FILES.get('image') or request.FILES.get('photo')
+
+    if image_file:
+        os.makedirs(os.path.join(settings.MEDIA_ROOT, 'found_pets'), exist_ok=True)
+        filename = f"found_{int(datetime.now().timestamp())}_{image_file.name.replace(' ', '_')}"
+        save_path = os.path.join('found_pets', filename)
+        full_path = default_storage.save(save_path, image_file)
+        image_url = f"{settings.MEDIA_URL}{full_path}"
+
+    if not image_url:
+        if species.lower() == 'cat':
+            image_url = "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=800&auto=format&fit=crop"
+        else:
+            image_url = "https://images.unsplash.com/photo-1548199973-03cce0bbc87b?w=800&auto=format&fit=crop"
+
+    now = datetime.now(timezone.utc)
+    report_doc = {
+        'species': species,
+        'breed_guess': breed_guess,
+        'image_url': image_url,
+        'location_found': location_found,
+        'urgency': urgency,
+        'description': description,
+        'finder_name': finder_name or 'Community Member',
+        'finder_phone': finder_phone,
+        'finder_email': finder_email,
+        'status': 'open',  # 'open' -> 'claimed' -> 'resolved'
+        'claimed_by_shelter_id': None,
+        'claimed_by_shelter_name': None,
+        'claimed_at': None,
+        'created_at': now,
+        'updated_at': now,
+    }
+
+    insert_result = db.found_pets.insert_one(report_doc)
+    report_doc['_id'] = insert_result.inserted_id
+
+    # Broadcast alert notification to all approved shelters
+    try:
+        approved_shelters = list(db.shelters.find({'status': 'approved'}))
+        for s in approved_shelters:
+            uid = s.get('user_id')
+            if uid:
+                db.notifications.insert_one({
+                    'user_id': str(uid),
+                    'title': f"🚨 Community Found Pet Alert: {species}",
+                    'message': f"A {species} was reported at {location_found}. Urgency: {urgency.capitalize()}. Open Community Rescue Feed to claim.",
+                    'type': 'found_pet_alert',
+                    'related_id': str(insert_result.inserted_id),
+                    'read': False,
+                    'created_at': now,
+                })
+    except Exception as e:
+        print(f"Warning: could not broadcast found pet notifications: {e}")
+
+    return Response({
+        'message': 'Found pet rescue report submitted successfully! Local shelters have been alerted.',
+        'report': serialize_doc(report_doc)
+    }, status=status.HTTP_201_CREATED)

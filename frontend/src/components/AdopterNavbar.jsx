@@ -172,27 +172,13 @@ const AdopterNavbar = () => {
               )}
             </div>
 
-            {/* Applications Dropdown */}
-            <div className="adopter-nav-dropdown-wrap">
-              <button
-                type="button"
-                className={`adopter-nav-item-btn ${openDropdown === 'apps' || location.pathname === '/my-applications' ? 'active' : ''}`}
-                onClick={() => toggleDropdown('apps')}
-                aria-expanded={openDropdown === 'apps'}
-              >
-                <span>Applications</span>
-                <ChevronDown size={14} className={`adopter-chevron ${openDropdown === 'apps' ? 'rotated' : ''}`} />
-              </button>
-
-              {openDropdown === 'apps' && (
-                <div className="adopter-dropdown-menu">
-                  <Link to="/my-applications" className="adopter-dropdown-item" onClick={() => setOpenDropdown(null)}>
-                    <FileText size={16} className="dropdown-icon" />
-                    <span>My Applications</span>
-                  </Link>
-                </div>
-              )}
-            </div>
+            {/* My Applications direct link */}
+            <Link
+              to="/my-applications"
+              className={`adopter-nav-item-btn ${location.pathname === '/my-applications' ? 'active' : ''}`}
+            >
+              <span>My Applications</span>
+            </Link>
 
             {/* Meet & Greets direct link */}
             <Link

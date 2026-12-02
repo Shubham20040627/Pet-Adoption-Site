@@ -82,17 +82,6 @@ export const adoptionsApi = {
     return res.data;
   },
 
-  // Adoption Agreement & E-Signature Contract
-  getContract: async (appId) => {
-    const res = await api.get(`/adoptions/${appId}/contract/`);
-    return res.data;
-  },
-
-  signContract: async (appId, contractData) => {
-    const res = await api.post(`/adoptions/${appId}/contract/sign/`, contractData);
-    return res.data;
-  },
-
   // Real-Time Contextual Live Chat
   getConversations: async () => {
     const res = await api.get('/adoptions/messages/conversations/');

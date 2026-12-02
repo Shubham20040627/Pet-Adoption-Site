@@ -22,7 +22,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import GoogleAuthButton from '../components/GoogleAuthButton';
 import PawConnectLogo from '../components/PawConnectLogo';
-import TurnstileWidget from '../components/TurnstileWidget';
 import '../styles/forms.css';
 
 const registerSlides = [
@@ -85,7 +84,6 @@ const RegisterPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [turnstileToken, setTurnstileToken] = useState('');
 
   const [formData, setFormData] = useState({
     name: '',
@@ -201,16 +199,9 @@ const RegisterPage = () => {
       return;
     }
 
-    if (!turnstileToken) {
-      setError('Please click the "Verify you are human" checkbox to proceed.');
-      setLoading(false);
-      return;
-    }
-
     try {
       const payload = {
         role,
-        turnstile_token: turnstileToken,
         ...formData,
       };
       const res = await register(payload);
@@ -737,11 +728,6 @@ const RegisterPage = () => {
               </>
             )}
 
-            {/* Cloudflare Turnstile "Tick Thing" */}
-            <TurnstileWidget
-              onVerify={(token) => setTurnstileToken(token)}
-              onExpire={() => setTurnstileToken('')}
-            />
 
             <button
               type="submit"

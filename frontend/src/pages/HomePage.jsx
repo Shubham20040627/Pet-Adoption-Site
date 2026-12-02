@@ -3,9 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { 
   Search, Sparkles, ArrowRight, ChevronLeft, ChevronRight, 
   ShieldCheck, Heart, Mail, Phone, MapPin, Send, CheckCircle2, 
-  AlertCircle, Award, Users 
+  AlertCircle, Award, Users, Camera, Radio, X, PawPrint, Clock
 } from 'lucide-react';
 import { commonApi } from '../api/commonApi';
+import { petsApi } from '../api/petsApi';
 import '../styles/home.css';
 import '../styles/about-contact.css';
 
@@ -140,6 +141,95 @@ const HomePage = () => {
     }
   };
 
+  // Found Pet form state (Community Rescue & Stray Intake)
+  const [foundForm, setFoundForm] = useState({
+    species: 'Dog',
+    pet_name: '',
+    urgency: 'Safe & Contained',
+    location_found: '',
+    description: '',
+    finder_name: '',
+    finder_phone: '',
+    finder_email: '',
+  });
+  const [foundImage, setFoundImage] = useState(null);
+  const [foundImagePreview, setFoundImagePreview] = useState(null);
+  const [foundLoading, setFoundLoading] = useState(false);
+  const [foundSuccess, setFoundSuccess] = useState(null);
+  const [foundError, setFoundError] = useState(null);
+
+  const handleImageChange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setFoundImage(file);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setFoundImagePreview(reader.result);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleFoundSubmit = async (e) => {
+    e.preventDefault();
+    if (!foundForm.location_found.trim()) {
+      setFoundError('Please specify the location or landmark where the animal was found.');
+      return;
+    }
+    if (!foundForm.finder_phone.trim()) {
+      setFoundError('Please provide your phone number so local shelters can contact you.');
+      return;
+    }
+
+    setFoundLoading(true);
+    setFoundError(null);
+    setFoundSuccess(null);
+
+    try {
+      const data = new FormData();
+      data.append('species', foundForm.species);
+      data.append('pet_name', foundForm.pet_name);
+      data.append('urgency', foundForm.urgency);
+      data.append('location_found', foundForm.location_found);
+      data.append('description', foundForm.description);
+      data.append('finder_name', foundForm.finder_name);
+      data.append('finder_phone', foundForm.finder_phone);
+      data.append('finder_email', foundForm.finder_email);
+      if (foundImage) {
+        data.append('image', foundImage);
+      }
+
+      const res = await petsApi.reportFoundPet(data);
+      setFoundSuccess({
+        message: res.message || res.detail || 'Found pet reported successfully! Alert broadcasted to all local shelters.',
+        reportId: res.report?.id,
+        sheltersNotified: res.shelters_notified || 1,
+      });
+      // reset form
+      setFoundForm({
+        species: 'Dog',
+        pet_name: '',
+        urgency: 'Safe & Contained',
+        location_found: '',
+        description: '',
+        finder_name: '',
+        finder_phone: '',
+        finder_email: '',
+      });
+      setFoundImage(null);
+      setFoundImagePreview(null);
+    } catch (err) {
+      console.error('Failed to report found pet:', err);
+      setFoundError(err.response?.data?.detail || err.response?.data?.error || 'Failed to submit report. Please check your inputs and try again.');
+    } finally {
+      setFoundLoading(false);
+    }
+  };
+
+  const scrollToReport = () => {
+    document.getElementById('report-found')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   const typedText = autotypeWords[wordIdx].substring(0, subIdx);
 
   return (
@@ -196,10 +286,14 @@ const HomePage = () => {
                 <span>Browse Available Pets</span>
                 <ArrowRight size={17} />
               </Link>
-              <Link to="/pawmatch" className="hero-btn-glass">
-                <Sparkles size={16} color="#FFD166" />
-                <span>Take PawMatch Quiz</span>
-              </Link>
+              <button
+                type="button"
+                className="hero-btn-glass"
+                onClick={scrollToReport}
+                style={{ cursor: 'pointer' }}
+              >
+                <span>Report Found Pet</span>
+              </button>
             </div>
           </div>
 
@@ -221,7 +315,301 @@ const HomePage = () => {
         </div>
       </section>
 
-      {/* ================= 2. ABOUT SECTION ================= */}
+      {/* ================= 2. COMMUNITY RESCUE & FOUND PET INTAKE SECTION ================= */}
+      <section id="report-found" className="rescue-report-section">
+        <div className="container">
+          <div className="rescue-report-header">
+            <span className="rescue-badge-pill">
+              <PawPrint size={14} /> Community Rescue Intake
+            </span>
+            <h2 className="rescue-report-title">
+              Found a Stray or Lost Pet?
+            </h2>
+            <p className="rescue-report-subtitle">
+              Report a wandering, lost, or found animal to local rescue shelters. No account required—our verified partner shelters receive your report in real time to coordinate intake, medical attention, and safe shelter.
+            </p>
+          </div>
+
+          <div className="rescue-card-container">
+            {foundSuccess ? (
+              <div className="rescue-success-box">
+                <div className="rescue-success-icon-wrap">
+                  <CheckCircle2 size={40} />
+                </div>
+                <h3 className="rescue-success-title">Rescue Alert Broadcasted!</h3>
+                <p className="rescue-success-desc">
+                  Your report has been successfully sent to all verified partner shelters. As soon as a shelter accepts and claims the pet into their care registry, they will reach out to you directly at <strong>{foundForm.finder_phone || 'your phone number'}</strong>.
+                </p>
+                <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setFoundSuccess(null);
+                      setFoundError(null);
+                    }}
+                  >
+                    + Report Another Pet
+                  </button>
+                  <Link to="/pets" className="btn btn-secondary">
+                    Browse Adoptable Pets <ArrowRight size={16} />
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleFoundSubmit} className="rescue-form-grid">
+                {/* Left Column: Photo Upload & Rescue Tips */}
+                <div className="rescue-upload-col">
+                  <div className="rescue-form-group">
+                    <label className="rescue-label">Pet Photo (Optional)</label>
+                    {foundImagePreview ? (
+                      <div className="rescue-preview-box">
+                        <img
+                          src={foundImagePreview}
+                          alt="Found pet preview"
+                          className="rescue-preview-img"
+                        />
+                        <button
+                          type="button"
+                          className="rescue-preview-remove-btn"
+                          onClick={() => {
+                            setFoundImage(null);
+                            setFoundImagePreview(null);
+                          }}
+                          title="Remove photo"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+                    ) : (
+                      <label className="rescue-dropzone">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleImageChange}
+                          style={{ display: 'none' }}
+                        />
+                        <div style={{
+                          width: '56px',
+                          height: '56px',
+                          borderRadius: '50%',
+                          background: '#E8F5EE',
+                          color: '#0E3628',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          margin: '0 auto 1rem auto'
+                        }}>
+                          <Camera size={26} />
+                        </div>
+                        <div style={{ fontWeight: '700', color: '#0E3628', fontSize: '1rem', marginBottom: '0.25rem' }}>
+                          Upload Pet Photo
+                        </div>
+                        <div style={{ color: '#72887F', fontSize: '0.85rem' }}>
+                          Drag &amp; drop or click to browse (PNG, JPG, WebP)
+                        </div>
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Immediate Rescue Safety Guide */}
+                  <div className="rescue-tips-card">
+                    <div className="rescue-tips-title">
+                      <ShieldCheck size={18} color="#15803D" />
+                      <span>Immediate Safety Advice</span>
+                    </div>
+                    <ul className="rescue-tips-list">
+                      <li>Assess your safety first. Approach timid or nervous animals slowly and quietly.</li>
+                      <li>Check for a collar, tag, or phone number written on the pet's gear.</li>
+                      <li>Offer clean water. Avoid feeding rich food if the pet might need emergency surgery or medical care.</li>
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Right Column: Information & Finder Contact */}
+                <div className="rescue-fields-col">
+                  {foundError && (
+                    <div style={{
+                      background: '#F1F5F9',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: '12px',
+                      padding: '0.85rem 1.2rem',
+                      color: '#0F172A',
+                      fontSize: '0.9rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.6rem'
+                    }}>
+                      <AlertCircle size={18} color="#D97706" />
+                      <span>{foundError}</span>
+                    </div>
+                  )}
+
+                  {/* Species Selector */}
+                  <div className="rescue-form-group">
+                    <label className="rescue-label">Species / Animal Type</label>
+                    <div className="rescue-species-pills">
+                      {[
+                        { label: '🐕 Dog', val: 'Dog' },
+                        { label: '🐈 Cat', val: 'Cat' },
+                        { label: '🐶 Puppy', val: 'Puppy' },
+                        { label: '🐱 Kitten', val: 'Kitten' },
+                        { label: '🐦 Bird', val: 'Bird' },
+                        { label: '🐾 Other', val: 'Other' },
+                      ].map((item) => (
+                        <button
+                          key={item.val}
+                          type="button"
+                          className={`rescue-species-pill ${foundForm.species === item.val ? 'active' : ''}`}
+                          onClick={() => setFoundForm({ ...foundForm, species: item.val })}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Urgency Level */}
+                  <div className="rescue-form-group">
+                    <label className="rescue-label">Condition &amp; Urgency Level</label>
+                    <div className="rescue-urgency-pills">
+                      <button
+                        type="button"
+                        className={`rescue-urgency-pill ${foundForm.urgency === 'Injured / Medical Emergency' ? 'active' : ''}`}
+                        onClick={() => setFoundForm({ ...foundForm, urgency: 'Injured / Medical Emergency' })}
+                      >
+                        Injured / Medical
+                      </button>
+                      <button
+                        type="button"
+                        className={`rescue-urgency-pill ${foundForm.urgency === 'Stray / Wandering' ? 'active' : ''}`}
+                        onClick={() => setFoundForm({ ...foundForm, urgency: 'Stray / Wandering' })}
+                      >
+                        Stray / Wandering
+                      </button>
+                      <button
+                        type="button"
+                        className={`rescue-urgency-pill ${foundForm.urgency === 'Safe & Contained' ? 'active' : ''}`}
+                        onClick={() => setFoundForm({ ...foundForm, urgency: 'Safe & Contained' })}
+                      >
+                        Safe &amp; Contained
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Location Found */}
+                  <div className="rescue-form-group">
+                    <label className="rescue-label">
+                      Location / Landmark Found <span style={{ color: '#164E3A' }}>*</span>
+                    </label>
+                    <div className="rescue-input-wrapper">
+                      <MapPin size={17} className="rescue-input-icon" />
+                      <input
+                        type="text"
+                        className="rescue-input"
+                        placeholder="e.g. Corner of Sector 14 Park, near Metro Station"
+                        value={foundForm.location_found}
+                        onChange={(e) => setFoundForm({ ...foundForm, location_found: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {/* Pet Name / Identifier */}
+                  <div className="rescue-form-group">
+                    <label className="rescue-label">Pet Identifier / Temporary Name (Optional)</label>
+                    <div className="rescue-input-wrapper">
+                      <PawPrint size={17} className="rescue-input-icon" />
+                      <input
+                        type="text"
+                        className="rescue-input"
+                        placeholder="e.g. Golden Retriever cross, Friendly Tabby"
+                        value={foundForm.pet_name}
+                        onChange={(e) => setFoundForm({ ...foundForm, pet_name: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Description & Distinguishing Marks */}
+                  <div className="rescue-form-group">
+                    <label className="rescue-label">Distinguishing Features &amp; Current Situation</label>
+                    <textarea
+                      className="rescue-textarea"
+                      placeholder="Describe color patterns, collar/tag details, behavior (friendly, scared), or specific place where animal is sheltered..."
+                      value={foundForm.description}
+                      onChange={(e) => setFoundForm({ ...foundForm, description: e.target.value })}
+                    />
+                  </div>
+
+                  {/* Finder Contact Details */}
+                  <div className="rescue-contact-row">
+                    <div className="rescue-form-group">
+                      <label className="rescue-label">Your Name</label>
+                      <div className="rescue-input-wrapper">
+                        <Users size={17} className="rescue-input-icon" />
+                        <input
+                          type="text"
+                          className="rescue-input"
+                          placeholder="Your full name"
+                          value={foundForm.finder_name}
+                          onChange={(e) => setFoundForm({ ...foundForm, finder_name: e.target.value })}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rescue-form-group">
+                      <label className="rescue-label">
+                        Your Phone Number <span style={{ color: '#164E3A' }}>*</span>
+                      </label>
+                      <div className="rescue-input-wrapper">
+                        <Phone size={17} className="rescue-input-icon" />
+                        <input
+                          type="tel"
+                          className="rescue-input"
+                          placeholder="e.g. +91 98765 43210"
+                          value={foundForm.finder_phone}
+                          onChange={(e) => setFoundForm({ ...foundForm, finder_phone: e.target.value })}
+                          required
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Submit Button */}
+                  <button
+                    type="submit"
+                    className="rescue-submit-btn"
+                    disabled={foundLoading}
+                  >
+                    {foundLoading ? 'Broadcasting Alert to Shelters...' : 'Broadcast Rescue Alert to Shelters'}
+                  </button>
+                  <p style={{ fontSize: '0.78rem', color: '#72887F', textAlign: 'center', margin: '0.2rem 0 0 0' }}>
+                    Free public community service. No sign-up required. Sent directly to local shelter portals.
+                  </p>
+                </div>
+              </form>
+            )}
+
+            {/* Network Reassurance Ribbon */}
+            <div className="rescue-network-ribbon">
+              <span className="rescue-network-item">
+                <CheckCircle2 size={16} color="#15803D" /> Free Community Service
+              </span>
+              <span className="rescue-network-item">
+                <CheckCircle2 size={16} color="#15803D" /> No Sign-Up or Login Required
+              </span>
+              <span className="rescue-network-item">
+                <CheckCircle2 size={16} color="#15803D" /> Real-Time Shelter Broadcast
+              </span>
+              <span className="rescue-network-item">
+                <CheckCircle2 size={16} color="#15803D" /> Single-Custody Shelter Claim
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ================= 3. ABOUT SECTION ================= */}
       <section id="about" className="section" style={{ backgroundColor: '#FFFFFF' }}>
         <div className="container" style={{ maxWidth: '1000px' }}>
           <div className="section-header">
